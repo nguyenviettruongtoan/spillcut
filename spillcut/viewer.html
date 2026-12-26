@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Spillcut / threshold explorer</title>
+<style>
+:root{color-scheme:light;font-family:Inter,Arial,sans-serif;background:#f1f4f2;color:#182e30}
+*{box-sizing:border-box}
+body{margin:0}
+header{background:#0c3338;color:white;padding:30px max(4vw,28px) 34px}
+header b{font-size:14px;color:#9fddc8;text-transform:uppercase;letter-spacing:.16em}
+h1{font-size:35px;margin:12px 0 8px;letter-spacing:-.045em}
+header p{color:#bbd7d6;font-size:15px;margin:0}
+main{max-width:1450px;padding:25px 4vw 50px;margin:auto}
+.controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:22px}
+button{border:1px solid #b9c9c4;border-radius:5px;cursor:pointer;background:white;color:#244849;padding:10px 15px;font-size:14px}
+button.active{background:#0d615c;color:white;border-color:#0d615c}
+.controls strong{font-size:14px;margin-right:5px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:18px}
+.stat{padding:18px;background:#fff;border:1px solid #d3dfdb}
+.stat strong{font-size:30px;display:block;letter-spacing:-.035em}
+.stat span{font-size:13px;color:#5b7578}
+.content{display:grid;grid-template-columns:minmax(400px,1.25fr) minmax(360px,1fr);gap:18px}
+.panel{background:white;border:1px solid #d3dfdb;padding:18px 22px}
+h2{font-size:16px;letter-spacing:-.02em;margin:0 0 15px}
+#map{display:grid;gap:2px;padding:0;position:relative}
+.cell{min-width:0;aspect-ratio:1;border:0;padding:0;margin:0;border-radius:1px;font-size:11px;display:flex;align-items:center;justify-content:center;color:#17453b}
+.cell:hover,.cell:focus{outline:3px solid #e4682f;z-index:2}
+.cell.wall{background:#ee9f3d!important;color:#402b0e;font-weight:800}
+.cell.wet{background:#6ec1d8;color:#153e56}
+.cell.bank{box-shadow:inset 0 0 0 2px #477c78}
+.legend{display:flex;gap:12px;flex-wrap:wrap;margin-top:16px;font-size:12px;color:#456160}
+.legend span{display:flex;align-items:center;gap:5px}
+.legend i{width:13px;height:13px;display:block;border-radius:2px}
+#inspect{margin:14px 0 0;min-height:23px;color:#29484b;font-size:14px}
+table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+th{text-align:right;padding:9px 6px;color:#59736d;font-size:12px;background:#edf3f0}
+td{text-align:right;padding:12px 6px;border-bottom:1px solid #e2e9e6}
+td:first-child,th:first-child{text-align:left}
+tr.current{background:#e2f4ef;color:#0a5e58;font-weight:bold}
+tr[data-index]{cursor:pointer}
+tr[data-index]:hover{background:#eaf4f1}
+.copy{font-size:13px;color:#617977;line-height:1.55;margin-top:20px}
+@media(max-width:900px){.content{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<header><b>Spillcut</b><h1>Rising-level barrier explorer</h1>
+<p>Static four-neighbour connectivity · west to east · costs in abstract units</p></header>
+<main>
+<div class="controls"><strong>Water level</strong><div id="levels" style="display:flex;flex-wrap:wrap;gap:6px"></div></div>
+<div id="stats" class="stats"></div>
+<div class="content">
+<section class="panel"><h2>Terrain and optimal barrier</h2>
+<div id="map"></div>
+<div class="legend"><span><i style="background:#6ec1d8"></i>Wet</span>
+<span><i style="background:#bfd5b3"></i>Dry terrain</span><span><i style="background:#ee9f3d"></i>Barrier</span>
+<span><i style="border:2px solid #477c78"></i>Unbuildable bank</span></div>
+<p id="inspect">Select any cell to inspect its height and cost.</p>
+</section>
+<section class="panel"><h2>Barrier cost by level</h2>
+<table><thead><tr><th>Level</th><th>Wet cells</th><th>Exact</th><th>Column</th><th>Saved</th></tr></thead><tbody id="table"></tbody></table>
+<p class="copy">At each level, the orange cells form a minimum-cost cut for the currently wet grid. The straight-column alternative blocks the cheapest interior column. Costs are reoptimized at every level. Barriers can change position as the threshold rises.</p>
+<p class="copy">This is a connectivity experiment, not a hydrodynamic flood forecast. Water direction, volume, velocity, friction and real construction costs are outside the model.</p>
+</section>
+</div></main>
+<script>
+const data=/*__PAYLOAD__*/null;
+const levels=document.querySelector("#levels"),table=document.querySelector("#table");
+const map=document.querySelector("#map"),stats=document.querySelector("#stats");
+map.style.gridTemplateColumns="repeat("+data.width+", minmax(0,1fr))";
+function choose(index) {
+ const result=data.results[index], wall=new Set(result.defended);
+ levels.querySelectorAll("button").forEach((button,i)=>button.classList.toggle("active",i===index));
+ table.querySelectorAll("tr").forEach((tr,i)=>tr.classList.toggle("current",i===index));
+ stats.replaceChildren();
+ [[result.cost,"Exact cost"],[result.column_cost,"Column cost"],[result.column_cost-result.cost,"Cost saved"],[wall.size,"Barrier cells"]].forEach(([value,label])=>{
+   const card=document.createElement("div");card.className="stat";
+   const number=document.createElement("strong"), title=document.createElement("span");
+   number.textContent=value;title.textContent=label;card.append(number,title);stats.append(card);
+ });
+ map.replaceChildren();
+ document.querySelector("#inspect").textContent="Select any cell to inspect its height and cost.";
+ data.elevation.forEach((height,i)=>{
+   const col=i%data.width,row=Math.floor(i/data.width),wet=height<=result.level;
+   const cell=document.createElement("button");cell.className="cell";
+   if (wet) cell.classList.add("wet");
+   else cell.style.background="hsl(99 26% "+Math.max(58,86-(height-result.level)*.7)+"%)";
+   if (wall.has(i)) cell.classList.add("wall");
+   if (col===0||col===data.width-1) cell.classList.add("bank");
+   cell.textContent=data.width<=16?height:"";
+   const description="Row "+(row+1)+", column "+(col+1)+" · elevation "+height+
+    " · cost "+data.cost[i]+" · "+(wall.has(i)?"barrier":wet?"wet":"dry");
+   cell.setAttribute("aria-label",description);cell.title=description;
+   cell.addEventListener("click",()=>document.querySelector("#inspect").textContent=description);
+   map.append(cell);
+ });
+}
+data.results.forEach((r,i)=>{
+ const button=document.createElement("button");button.textContent=r.level;button.onclick=()=>choose(i);levels.append(button);
+ const row=document.createElement("tr");row.dataset.index=i;
+ [r.level,r.flooded,r.cost,r.column_cost,r.column_cost-r.cost].forEach(n=>{
+  const td=document.createElement("td");td.textContent=n;row.append(td);
+ });
+ row.onclick=()=>choose(i);table.append(row);
+});
+choose(data.results.length-1);
+</script>
+</body></html>
